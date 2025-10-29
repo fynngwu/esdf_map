@@ -1,4 +1,4 @@
-#include "skeleton_map/sdf_node.hpp"
+#include "plan_env/sdf_node.hpp"
 #include <cmath>
 #include <chrono>
 
@@ -317,14 +317,6 @@ void SdfNode::resetBuffer(Eigen::Vector3d min_pos, Eigen::Vector3d max_pos) {
             }
 }
 
-double SdfNode::getDistance(const Eigen::Vector3d& pos) {
-    Eigen::Vector3i idx;
-    posToIndex(pos, idx);
-    if (!isInMap(idx)) {
-        return 10000.0;
-    }
-    return md_.distance_buffer_all_[toAddress(idx)];
-}
 
 void SdfNode::publishESDF() {
     if (!map_initialized_) return;
@@ -601,8 +593,43 @@ void SdfNode::clearAndInflateLocalMap() {
                             continue;
                         }
                         md_.occupancy_buffer_inflate_[idx_inf] = 1;
-                    }
-                }
             }
+        }
+    }
 }
+
+// Additional interface methods for EDTEnvironment compatibility
+void SdfNode::getSurroundPts(const Eigen::Vector3d& pos, Eigen::Vector3d pts[2][2][2], Eigen::Vector3d& diff) {
+    Eigen::Vector3i idx;
+    posToIndex(pos, idx);
+    
+    Eigen::Vector3d pos_tmp;
+    indexToPos(idx, pos_tmp);
+    
+    diff = (pos - pos_tmp) * mp_.resolution_inv_;
+    
+    for (int x = 0; x < 2; x++) {
+        for (int y = 0; y < 2; y++) {
+            for (int z = 0; z < 2; z++) {
+                Eigen::Vector3i tmp_idx = idx + Eigen::Vector3i(x, y, z);
+                boundIndex(tmp_idx);
+                indexToPos(tmp_idx, pts[x][y][z]);
+            }
+        }
+    }
+}
+
+void SdfNode::getRegion(Eigen::Vector3d& ori, Eigen::Vector3d& size) {
+    ori = mp_.map_origin_;
+    size = mp_.map_size_;
+}
+
+double SdfNode::getResolution() {
+    return mp_.resolution_;
+}
+
+Eigen::Vector3d SdfNode::getOrigin() {
+    return mp_.map_origin_;
+}
+
 

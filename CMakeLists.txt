@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(skeleton_map)
+project(plan_env)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
@@ -12,6 +12,7 @@ find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 
 if(BUILD_TESTING)
@@ -31,6 +32,23 @@ include_directories(
   include
   ${EIGEN3_INCLUDE_DIR}
 )
+
+# Library: EDT Environment
+add_library(plan_env_lib
+  src/edt_environment.cpp
+  src/obj_predictor.cpp
+)
+
+ament_target_dependencies(plan_env_lib
+  rclcpp
+  nav_msgs
+  std_msgs
+  sensor_msgs
+  visualization_msgs
+  geometry_msgs
+)
+
+target_link_libraries(plan_env_lib ${EIGEN3_LIBRARIES})
 
 # Executable: SDF Node
 add_executable(sdf_node
@@ -59,7 +77,7 @@ ament_target_dependencies(odom_publisher
 )
 
 # Install targets
-install(TARGETS sdf_node odom_publisher
+install(TARGETS plan_env_lib sdf_node odom_publisher
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -73,7 +91,13 @@ install(DIRECTORY launch/
   DESTINATION share/${PROJECT_NAME}
 )
 
+# Install headers
+install(DIRECTORY include/
+  DESTINATION include
+)
+
 # Export dependencies
-ament_export_dependencies(rclcpp nav_msgs std_msgs sensor_msgs visualization_msgs)
+ament_export_dependencies(rclcpp nav_msgs std_msgs sensor_msgs visualization_msgs geometry_msgs Eigen3)
+ament_export_include_directories(include)
 
 ament_package()

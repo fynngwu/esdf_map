@@ -59,6 +59,32 @@ class SdfNode : public rclcpp::Node {
 public:
     SdfNode();
     ~SdfNode() = default;
+    
+    // Public interface methods for EDTEnvironment compatibility
+    void getSurroundPts(const Eigen::Vector3d& pos, Eigen::Vector3d pts[2][2][2], Eigen::Vector3d& diff);
+    void getRegion(Eigen::Vector3d& ori, Eigen::Vector3d& size);
+    double getResolution();
+    Eigen::Vector3d getOrigin();
+    void publishESDF();
+    
+    // Inline methods (matching fast-planner implementation)
+    inline int getInflateOccupancy(const Eigen::Vector3d& pos) {
+        Eigen::Vector3i idx;
+        posToIndex(pos, idx);
+        if (!isInMap(idx)) {
+            return 0;  // Unknown
+        }
+        return md_.occupancy_buffer_inflate_[toAddress(idx)];
+    }
+    
+    inline double getDistance(const Eigen::Vector3d& pos) {
+        Eigen::Vector3i idx;
+        posToIndex(pos, idx);
+        if (!isInMap(idx)) {
+            return 10000.0;
+        }
+        return md_.distance_buffer_all_[toAddress(idx)];
+    }
 
 private:
     // Callbacks
@@ -85,10 +111,6 @@ private:
     void updateESDF3d();
     template <typename F_get_val, typename F_set_val>
     void fillESDF(F_get_val f_get_val, F_set_val f_set_val, int start, int end, int dim);
-    
-    // Visualization functions
-    void publishESDF();
-    double getDistance(const Eigen::Vector3d& pos);
     
     // Utilities
     void resetBuffer();
