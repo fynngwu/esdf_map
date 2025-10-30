@@ -6,7 +6,7 @@ SdfNode::SdfNode() : Node("sdf_node"), map_initialized_(false) {
     RCLCPP_INFO(this->get_logger(), "Creating SdfNode");
     
     // Declare parameters - matching map1 config
-    this->declare_parameter<double>("resolution", 0.05);  // ESDF resolution: match grid resolution for full detail
+    this->declare_parameter<double>("resolution", 0.1);  // ESDF resolution: match grid resolution for full detail
     this->declare_parameter<double>("map_size_x", 3.2);
     this->declare_parameter<double>("map_size_y", 6.0);
     this->declare_parameter<double>("map_size_z", 0.01);  // Back to 2D (single layer) for faster processing
@@ -96,6 +96,7 @@ SdfNode::SdfNode() : Node("sdf_node"), map_initialized_(false) {
         std::bind(&SdfNode::odomCallback, this, std::placeholders::_1));
     
     esdf_pub_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/sdf_map/esdf", 10);
+    map_inflate_pub_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/sdf_map/inflate", 10);
     
     // Timers
     esdf_timer_ = this->create_wall_timer(
@@ -108,7 +109,10 @@ SdfNode::SdfNode() : Node("sdf_node"), map_initialized_(false) {
     
     vis_timer_ = this->create_wall_timer(
         std::chrono::milliseconds(50),
-        std::bind(&SdfNode::publishESDF, this));
+        [this]() {
+            this->publishESDF();
+            this->publishMapInflate(false);
+        });
     
     RCLCPP_INFO(this->get_logger(), "SdfNode initialized");
 }
@@ -276,13 +280,9 @@ void SdfNode::updateEsdfTimer() {
             first_log = false;
         }
         return;
-    }
-    
+    }   
 
     
-    RCLCPP_INFO(this->get_logger(), "updateEsdfTimer: bounds [%d,%d,%d] to [%d,%d,%d]",
-                md_.local_bound_min_(0), md_.local_bound_min_(1), md_.local_bound_min_(2),
-                md_.local_bound_max_(0), md_.local_bound_max_(1), md_.local_bound_max_(2));
     
     auto start_time = std::chrono::high_resolution_clock::now();
     updateESDF3d();
@@ -391,6 +391,69 @@ void SdfNode::publishESDF() {
     esdf_pub_->publish(cloud_msg);
 }
 
+void SdfNode::publishMapInflate(bool all_info) {
+    if (!map_initialized_) return;
+    
+    std::vector<float> xs, ys, zs;
+    
+    Eigen::Vector3i min_cut = md_.local_bound_min_;
+    Eigen::Vector3i max_cut = md_.local_bound_max_;
+    
+    if (all_info) {
+        int lmm = mp_.local_map_margin_;
+        min_cut -= Eigen::Vector3i(lmm, lmm, lmm);
+        max_cut += Eigen::Vector3i(lmm, lmm, lmm);
+    }
+    
+    boundIndex(min_cut);
+    boundIndex(max_cut);
+    
+    for (int x = min_cut(0); x <= max_cut(0); ++x)
+        for (int y = min_cut(1); y <= max_cut(1); ++y)
+            for (int z = min_cut(2); z <= max_cut(2); ++z) {
+                if (md_.occupancy_buffer_inflate_[toAddress(x, y, z)] == 0) continue;
+                
+                Eigen::Vector3d pos;
+                indexToPos(Eigen::Vector3i(x, y, z), pos);
+                if (pos(2) > mp_.visualization_truncate_height_) continue;
+                
+                xs.push_back(pos(0));
+                ys.push_back(pos(1));
+                zs.push_back(pos(2));
+            }
+    
+    // Create PointCloud2 message
+    sensor_msgs::msg::PointCloud2 cloud_msg;
+    cloud_msg.header.stamp = this->now();
+    cloud_msg.header.frame_id = mp_.frame_id_;
+    cloud_msg.height = 1;
+    cloud_msg.width = xs.size();
+    
+    // Define fields manually
+    sensor_msgs::PointCloud2Modifier modifier(cloud_msg);
+    modifier.clear();
+    modifier.setPointCloud2Fields(3,
+        "x", 1, sensor_msgs::msg::PointField::FLOAT32,
+        "y", 1, sensor_msgs::msg::PointField::FLOAT32,
+        "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+    
+    // Resize container
+    modifier.resize(xs.size());
+    
+    // Fill data
+    sensor_msgs::PointCloud2Iterator<float> iter_x(cloud_msg, "x");
+    sensor_msgs::PointCloud2Iterator<float> iter_y(cloud_msg, "y");
+    sensor_msgs::PointCloud2Iterator<float> iter_z(cloud_msg, "z");
+    
+    for (size_t i = 0; i < xs.size(); ++i, ++iter_x, ++iter_y, ++iter_z) {
+        *iter_x = xs[i];
+        *iter_y = ys[i];
+        *iter_z = zs[i];
+    }
+    
+    map_inflate_pub_->publish(cloud_msg);
+}
+
 void SdfNode::updateOccupancyCallback() {
     if (!md_.occ_need_update_) return;
     
@@ -399,31 +462,16 @@ void SdfNode::updateOccupancyCallback() {
         return;
     }
     
-    // DEBUG: Log camera position and local update range
-    RCLCPP_INFO(this->get_logger(), 
-        "updateOccupancyCallback: camera_pos=(%.3f, %.3f, %.3f), local_update_range=(%.3f, %.3f, %.3f)",
-        md_.camera_pos_(0), md_.camera_pos_(1), md_.camera_pos_(2),
-        mp_.local_update_range_(0), mp_.local_update_range_(1), mp_.local_update_range_(2));
-    
     // Update local bounds based on camera position and local update range
     Eigen::Vector3d local_range_min = md_.camera_pos_ - mp_.local_update_range_;
     Eigen::Vector3d local_range_max = md_.camera_pos_ + mp_.local_update_range_;
-    
-    RCLCPP_INFO(this->get_logger(), 
-        "Before clamping: local_range_min=(%.3f, %.3f, %.3f), local_range_max=(%.3f, %.3f, %.3f)",
-        local_range_min(0), local_range_min(1), local_range_min(2),
-        local_range_max(0), local_range_max(1), local_range_max(2));
+
         
         // Clamp to map boundaries
         for (int i = 0; i < 3; ++i) {
             local_range_min(i) = std::max(local_range_min(i), mp_.map_min_boundary_(i));
             local_range_max(i) = std::min(local_range_max(i), mp_.map_max_boundary_(i));
         }
-        
-        RCLCPP_INFO(this->get_logger(), 
-            "After map boundary clamping: local_range_min=(%.3f, %.3f, %.3f), local_range_max=(%.3f, %.3f, %.3f)",
-            local_range_min(0), local_range_min(1), local_range_min(2),
-            local_range_max(0), local_range_max(1), local_range_max(2));
         
         // Additional clamping to grid boundaries for x,y coordinates
         const double grid_origin_x = md_.latest_grid_->info.origin.position.x;
@@ -432,20 +480,14 @@ void SdfNode::updateOccupancyCallback() {
         const double grid_max_x = grid_origin_x + md_.latest_grid_->info.width * grid_res;
         const double grid_max_y = grid_origin_y + md_.latest_grid_->info.height * grid_res;
         
-        RCLCPP_INFO(this->get_logger(), 
-            "Grid info: origin=(%.3f, %.3f), size=(%dx%d), res=%.3f, max=(%.3f, %.3f)",
-            grid_origin_x, grid_origin_y, md_.latest_grid_->info.width, md_.latest_grid_->info.height,
-            grid_res, grid_max_x, grid_max_y);
+
         
         local_range_min(0) = std::max(local_range_min(0), grid_origin_x);
         local_range_min(1) = std::max(local_range_min(1), grid_origin_y);
         local_range_max(0) = std::min(local_range_max(0), grid_max_x);
         local_range_max(1) = std::min(local_range_max(1), grid_max_y);
         
-        RCLCPP_INFO(this->get_logger(), 
-            "After grid clamping: local_range_min=(%.3f, %.3f, %.3f), local_range_max=(%.3f, %.3f, %.3f)",
-            local_range_min(0), local_range_min(1), local_range_min(2),
-            local_range_max(0), local_range_max(1), local_range_max(2));
+
         
         // Convert to indices
         Eigen::Vector3i min_id, max_id;
@@ -583,13 +625,13 @@ void SdfNode::clearAndInflateLocalMap() {
                 
                 // Modified condition: check if grid data > 50 instead of buffer > log
                 if (grid_data[grid_idx] > 50) {
+                    // RCLCPP_INFO(this->get_logger(), "Inflate obstacle at (%d, %d, %d), grid_idx=%d", x, y, z, grid_idx);
                     inflatePoint(Eigen::Vector3i(x, y, z), inf_step, inf_pts);
-
                     for (int k = 0; k < static_cast<int>(inf_pts.size()); ++k) {
                         inf_pt = inf_pts[k];
                         int idx_inf = toAddress(inf_pt);
                         if (idx_inf < 0 ||
-                            idx_inf >= mp_.map_voxel_num_(0) * mp_.map_voxel_num_(1) * mp_.map_voxel_num_(2)) {
+                            idx_inf >= buffer_size) {
                             continue;
                         }
                         md_.occupancy_buffer_inflate_[idx_inf] = 1;

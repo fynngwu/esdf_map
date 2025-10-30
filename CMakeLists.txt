@@ -34,21 +34,16 @@ include_directories(
 )
 
 # Library: EDT Environment
-add_library(plan_env_lib
+add_library(${PROJECT_NAME} SHARED
   src/edt_environment.cpp
   src/obj_predictor.cpp
+  src/sdf_node.cpp
 )
+set(dependencies rclcpp nav_msgs std_msgs sensor_msgs visualization_msgs geometry_msgs)
+ament_target_dependencies(${PROJECT_NAME} ${dependencies})
 
-ament_target_dependencies(plan_env_lib
-  rclcpp
-  nav_msgs
-  std_msgs
-  sensor_msgs
-  visualization_msgs
-  geometry_msgs
-)
 
-target_link_libraries(plan_env_lib ${EIGEN3_LIBRARIES})
+
 
 # Executable: SDF Node
 add_executable(sdf_node
@@ -57,14 +52,9 @@ add_executable(sdf_node
 )
 
 ament_target_dependencies(sdf_node
-  rclcpp
-  nav_msgs
-  std_msgs
-  sensor_msgs
-  visualization_msgs
+  ${dependencies}
 )
 
-target_link_libraries(sdf_node ${EIGEN3_LIBRARIES})
 
 # Executable: Odom Publisher (for testing)
 add_executable(odom_publisher
@@ -77,27 +67,38 @@ ament_target_dependencies(odom_publisher
 )
 
 # Install targets
-install(TARGETS plan_env_lib sdf_node odom_publisher
+# Libraries should be installed to lib/ with EXPORT and INCLUDES DESTINATION
+# This allows other packages to use ament_target_dependencies to find headers
+install(TARGETS ${PROJECT_NAME}
+  LIBRARY DESTINATION lib
+  ARCHIVE DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+# Executables go to lib/${PROJECT_NAME}
+install(TARGETS sdf_node odom_publisher
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# Install config files (direct to share, not config/subdir)
-install(FILES config/sdf_node_params.yaml
+# Install config files - without trailing slash to preserve directory structure
+install(DIRECTORY config launch
   DESTINATION share/${PROJECT_NAME}
 )
 
-# Install launch files
-install(DIRECTORY launch/
-  DESTINATION share/${PROJECT_NAME}
-)
 
-# Install headers
 install(DIRECTORY include/
   DESTINATION include
 )
 
-# Export dependencies
-ament_export_dependencies(rclcpp nav_msgs std_msgs sensor_msgs visualization_msgs geometry_msgs Eigen3)
+# Export include directories explicitly
+# This ensures other packages can use #include <plan_env/xxx.h>
+# The install(DIRECTORY include/) above creates install/include/plan_env/ structure
+# and ament_export_include_directories makes install/include available to consumers
 ament_export_include_directories(include)
+ament_export_libraries(${PROJECT_NAME})
+ament_export_dependencies(
+  ${dependencies}
+)
+# ament_export_targets(${PROJECT_NAME} HAS_LIBRARY_TARGET)
 
 ament_package()

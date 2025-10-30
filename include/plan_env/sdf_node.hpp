@@ -66,6 +66,7 @@ public:
     double getResolution();
     Eigen::Vector3d getOrigin();
     void publishESDF();
+    void publishMapInflate(bool all_info = true);
     
     // Inline methods (matching fast-planner implementation)
     inline int getInflateOccupancy(const Eigen::Vector3d& pos) {
@@ -123,6 +124,7 @@ private:
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr occupancy_grid_sub_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr esdf_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_inflate_pub_;
     rclcpp::TimerBase::SharedPtr esdf_timer_;
     rclcpp::TimerBase::SharedPtr vis_timer_;
     rclcpp::TimerBase::SharedPtr occ_timer_;
@@ -189,12 +191,12 @@ inline void SdfNode::indexToPos(const Eigen::Vector3i& id, Eigen::Vector3d& pos)
     }
 }
 
+// plane inflation
 inline void SdfNode::inflatePoint(const Eigen::Vector3i& pt, int step, std::vector<Eigen::Vector3i>& pts) {
     int num = 0;
     for (int x = -step; x <= step; ++x)
-        for (int y = -step; y <= step; ++y)
-            for (int z = -step; z <= step; ++z) {
-                pts[num++] = Eigen::Vector3i(pt(0) + x, pt(1) + y, pt(2) + z);
+        for (int y = -step; y <= step; ++y) {
+                pts[num++] = Eigen::Vector3i(pt(0) + x, pt(1) + y, pt(2));
             }
 }
 
